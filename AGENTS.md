@@ -1,67 +1,68 @@
-# 项目规则
+# Project Rules
 
-## 编码规则
+## Coding Rules
 
-1. 不重复造轮子，如果之前有实现过类似的，你需要先理解之前的实现逻辑，然后再进行修改和完善，不要重复发明轮子。
-2. 生成的注释用中文，并使用 UTF-8 编码。
-3. 当前操作环境是 Windows 系统。
-4. 如果用户没有明确说，就不需要编写测试脚本，也不需要写专门的项目说明 md。
-5. 代码中不要有 emoji。
-6. 如果是代码迁移，先 copy 再改写，不要直接重写一遍。
-7. 写代码时，不考虑 fallback，不考虑旧兼容，不为老用户兜底。处理思路是消除 fallback 触发场景，而不是增加更多兜底。
-8. 不一定要折中方案。方案要清晰合理，不过度优化。
+1. Do not reinvent the wheel. If a similar implementation already exists, understand it first and extend it instead of rewriting it blindly.
+2. Use Chinese comments in code when comments are needed, and keep files in UTF-8.
+3. The working environment is Windows.
+4. Do not add dedicated tests or a README unless the user explicitly asks for them.
+5. Do not put emoji in code.
+6. For migrations, prefer copy-and-modify over full rewrites.
+7. Do not design fallback paths or legacy compatibility layers. Remove the scenarios that require fallback instead of adding more fallback logic.
+8. The solution does not need to be a compromise. Keep it clear, reasonable, and not over-optimized.
 
-## 项目背景
+## Long-running Collaboration Memory
 
-### 长期目标
+1. Before starting a new task, read `project_memory/CURRENT_STATE.md`, `project_memory/NEXT_STEPS.md`, and `project_memory/WORKLOG.md`.
+2. If the task touches startup, debugging, Feishu console setup, ngrok, Git push, or local proxy settings, also read `project_memory/RUNBOOK.md`.
+3. After any meaningful change, update the memory files so the repository state remains more trustworthy than chat memory.
+4. If code, runtime behavior, and docs disagree, trust the latest code and verified runtime result, then update the docs immediately.
 
-投入 1-2 个月，做一个“让面试官觉得这人来了就能上手”的项目：多 Agent 协作的飞书会议助手系统。
+## Project Background
 
-### 目标形态
+### Long-term Goal
 
-模拟飞书视频会议加妙记的场景，设计多 Agent 协作：
+Spend 1-2 months building a multi-agent Feishu meeting assistant that feels practical and production-minded in interviews.
+
+### Target Shape
+
+Simulate a Feishu meeting workflow with multiple agents:
 
 ```text
-Agent 分工（模拟真实团队协作）：
+Orchestrator
+  -> NoteTaker
+  -> TaskExtractor
 
-┌──────────────┐   ┌──────────────┐   ┌──────────────┐
-│ 调度 Agent   │   │ 纪要 Agent   │   │ 任务 Agent   │
-│ Orchestrator │   │ NoteTaker    │   │ TaskExtractor│
-└──────────────┘   └──────────────┘   └──────────────┘
-        └──────────────────────┬──────────────────────┘
-                               │
-                    ┌──────────────────────┐
-                    │ 共享状态层           │
-                    │ Redis + 消息队列     │
-                    └──────────────────────┘
+Shared State Layer
+  -> Redis / message queue (later stage)
 ```
 
-### 核心功能
+### Core Capabilities
 
-1. 调度 Agent：接收会议音频或文字流，分发给其他 Agent。
-2. 纪要 Agent：实时转录、关键信息提取、生成结构化纪要。
-3. 任务 Agent：从纪要中提取 Action Items，自动创建飞书任务和日程。
+1. Orchestrator: receive meeting audio or text stream and dispatch work to other agents.
+2. NoteTaker: produce live notes, extract key points, and generate structured meeting summaries.
+3. TaskExtractor: extract action items and create Feishu tasks or schedule items.
 
-### 技术深度
+### Technical Depth
 
-1. 流式处理：WebSocket 实时推送会议纪要。
-2. 长上下文管理：处理 2 小时会议的上下文窗口问题。
-3. Agent 间协作：模拟 MCP / AutoGen 风格的 Agent 通信。
-4. 结构化：会议记录分片存储，支持时间跳转。
-5. 监控：简单日志追踪和性能指标采集。
+1. Streaming delivery for real-time meeting output.
+2. Long-context handling for long meetings.
+3. Agent-to-agent coordination in an MCP / AutoGen-like style.
+4. Structured storage for meeting records and later retrieval.
+5. Basic logging, tracing, and lightweight monitoring.
 
-## 当前阶段
+## Current Stage
 
-当前阶段先落一个清晰可运行的单体基座：
+The current stage is a clean single-service base:
 
-1. 使用 FastAPI 接收飞书事件回调。
-2. 解析机器人收到的文本消息。
-3. 调用 DeepSeek API 生成回复。
-4. 使用飞书回复消息接口把结果发回去。
+1. Use FastAPI to receive Feishu event callbacks.
+2. Parse incoming bot text messages.
+3. Call DeepSeek to generate replies.
+4. Send the reply back through the Feishu reply API.
 
-## 当前阶段边界
+## Current Boundaries
 
-1. 当前只实现飞书开发者服务器回调模式。
-2. 当前只支持未开启 Encrypt Key 的回调请求。
-3. 当前只处理 `im.message.receive_v1` 文本消息。
-4. 当前先不引入 Redis、消息队列、WebSocket、多 Agent 拆分。
+1. Only Feishu developer-server webhook mode is implemented.
+2. Only callbacks without Encrypt Key are supported.
+3. Only `im.message.receive_v1` text messages are handled.
+4. Redis, message queues, WebSocket streaming, and multi-agent splitting are intentionally not introduced yet.
