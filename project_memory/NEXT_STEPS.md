@@ -4,15 +4,17 @@
 
 ### P0: make the current single-service path stable
 
-1. Add basic logging around event reception, DeepSeek calls, and Feishu replies.
-2. Add startup self-checks so missing `.env` values or Feishu config mismatches fail early.
-3. Move from local machine plus ngrok toward a more stable fixed environment.
+1. End-to-end verify the new document summary path with a real Feishu `docx` link and a document-card-style message.
+2. Confirm the app has the extra message query scopes needed for `message_id` retry extraction.
+3. Add basic logging around event reception, DeepSeek calls, and Feishu replies.
+4. Add startup self-checks so missing `.env` values or Feishu config mismatches fail early.
+5. Move from local machine plus ngrok toward a more stable fixed environment.
 
 ### P1: make bot replies more controllable
 
 1. Move system prompt and reply style into clearer configuration.
-2. Add basic conversation memory so each reply is not fully stateless.
-3. Return clearer error messages when Feishu-side calls fail versus DeepSeek-side calls fail.
+2. Return clearer error messages for document permission failures versus DeepSeek failures.
+3. Add basic conversation memory so each reply is not fully stateless.
 
 ### P2: move toward the multi-agent goal
 

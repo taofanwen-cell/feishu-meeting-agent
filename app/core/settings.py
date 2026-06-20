@@ -25,7 +25,16 @@ class Settings(BaseSettings):
     deepseek_api_key: str
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_model: str = "deepseek-v4-flash"
-    deepseek_system_prompt: str = "你是一个飞书机器人，请直接、准确、简洁地使用中文回复用户。"
+    deepseek_system_prompt: str = (
+        "你是一个飞书机器人，请直接、准确、简洁地使用中文回复用户。"
+    )
+    deepseek_document_summary_prompt: str = (
+        "你是一个文档总结助手。"
+        "请基于用户给出的飞书文档正文，用中文输出简洁、准确、结构化的总结。"
+        "优先给出：1. 核心结论；2. 关键待办；3. 风险、问题或待确认项。"
+        "如果原文没有提到某类信息，就明确写“未提及”，不要编造。"
+    )
+    document_summary_max_chars: int = 12000
 
     http_timeout_seconds: float = 30.0
 

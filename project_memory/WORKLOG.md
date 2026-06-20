@@ -8,6 +8,30 @@
 
 ## 2026-06-20
 
+- Fixed the bug where document-card-style messages could fall back to normal chat instead of document summary.
+- Added support for extracting document links from:
+  - `text` message markdown hyperlinks
+  - `post` rich text hyperlink tags
+- Added a retry path that queries Feishu message detail by `message_id` when the callback body does not expose the real document link.
+- Improved document-summary miss handling so the bot now returns an actionable message instead of a generic external-link answer.
+
+## 2026-06-20
+
+- Added document summary support for Feishu doc links.
+- Current implementation supports:
+  - direct `/docx/` links
+  - `wiki` links that resolve to `docx`
+- Added Feishu document fetching through:
+  - `docx/v1/documents/{document_id}`
+  - `docx/v1/documents/{document_id}/raw_content`
+  - `wiki/v2/spaces/get_node`
+- Added a DeepSeek document summary path with configurable prompt and content length cap.
+- Added explicit handling for unsupported legacy `/docs/` links.
+- Verified local compile success and link parsing behavior.
+- End-to-end Feishu document summary has not been verified yet.
+
+## 2026-06-20
+
 - Added the long-running memory structure under `project_memory`.
 - Added `CURRENT_STATE.md`, `RUNBOOK.md`, `WORKLOG.md`, and `NEXT_STEPS.md`.
 - Rewrote `AGENTS.md` into a clean, machine-readable version and added memory maintenance rules.

@@ -85,6 +85,34 @@ At minimum, subscribe to:
 
 - `im.message.receive_v1`
 
+## Additional Setup for Document Summary
+
+To let the bot read Feishu documents, the app must have the right API scopes and the target document must also grant document-level access.
+
+Recommended scopes for the current implementation:
+
+- `docx:document:readonly`
+- `wiki:node:read`
+- `im:message:readonly`
+- `im:message.group_msg`
+
+Current implementation scope:
+
+1. direct `/docx/` links are supported
+2. `wiki` links are supported only when the node resolves to a `docx` document
+3. legacy `/docs/` links are intentionally not supported
+
+If document reading fails even though the app scopes are enabled, check document-level access:
+
+1. the document may need to be shared to the app or bot as a collaborator
+2. for wiki content, the app or bot may need wiki member access or document collaborator access
+
+The official Feishu docs distinguish between:
+
+1. app permission: whether the app can call the API at all
+2. document permission: whether the app is allowed to access that specific document
+3. message permission: whether the app can query the original group message content by `message_id`
+
 ## Group Behavior
 
 The bot appears as a group bot, not a normal group member. That is expected.
@@ -108,7 +136,18 @@ Check in this order:
 5. the verification token matches `.env`
 6. Encrypt Key is still off
 7. `im.message.receive_v1` is really subscribed
-8. the incoming message is a text message
+8. the incoming message type is expected
+
+### The bot replies normally but does not summarize the document
+
+Check in this order:
+
+1. whether the message really contains a direct Feishu document link
+2. whether the message is a rich text or card-like message that requires message-detail lookup
+3. whether the app has `im:message:readonly` and `im:message.group_msg`
+4. whether the app has `docx:document:readonly`
+5. whether the app has `wiki:node:read` when using a wiki link
+6. whether the document itself has been shared to the app or bot
 
 ### SDK worked yesterday but webhook does not work today
 
@@ -134,3 +173,14 @@ If you want local repository proxy config:
 git config --local http.proxy http://127.0.0.1:7897
 git config --local https.proxy http://127.0.0.1:7897
 ```
+
+## How to Test Document Summary
+
+1. make sure the app scopes above are enabled in Feishu developer console
+2. make sure the target document is a supported `docx` document or a wiki node that points to `docx`
+3. make sure the document has been shared in a way that lets the app read it
+4. send one of these messages in the Feishu group:
+   - `总结这个文档 https://xxx.feishu.cn/docx/xxxxxxxx`
+   - `请帮我提炼待办 https://xxx.feishu.cn/wiki/xxxxxxxx`
+   - `总结一下这个文档 [测试文档1](https://xxx.feishu.cn/docx/xxxxxxxx)`
+5. confirm the bot replies with the document title and summary result

@@ -15,6 +15,15 @@
   - event reception
   - reply by message ID
 - DeepSeek integration already covers chat completion replies.
+- Document summary flow has been added:
+  - parse Feishu `/docx/` links directly
+  - resolve `wiki` links to `docx` when the wiki node points to a docx document
+  - fetch document title and raw text content from Feishu doc APIs
+  - send the content to DeepSeek for structured summary
+- Incoming message parsing has been strengthened:
+  - supports plain `text` messages
+  - supports rich `post` messages with hyperlink tags
+  - can retry link extraction by querying message detail with `message_id`
 - Startup script is ready in `start.ps1`.
 - Environment loading is ready through `.env`.
 
@@ -27,6 +36,8 @@
   - DeepSeek generates a reply
   - Feishu sends the reply back to the group
 - Git has already been initialized and pushed to GitHub.
+- The new document summary path has passed local compile and parsing checks, but has not yet been fully verified end to end with a real Feishu document link.
+- The specific bug where document-card-style messages fell back to generic LLM chat has been fixed in code, but still needs one real Feishu retest.
 
 ## Important Decisions
 
@@ -35,13 +46,16 @@
 3. Encrypt Key is intentionally off for the current implementation.
 4. Only text messages are handled right now.
 5. No fallback or legacy compatibility logic should be added.
+6. The current document summary path only supports modern `docx` documents and wiki nodes that resolve to `docx`.
+7. If document links are embedded in card-style or rich text messages, the app may also need message-detail query permissions to recover the real link.
 
 ## Known Limits
 
 1. The current runtime depends on the local machine and ngrok.
 2. The ngrok public URL may change and then must be updated in Feishu console.
-3. There is no persistent conversation memory, structured logging, monitoring, or multi-agent layer yet.
-4. The service is not deployed to a fixed public environment yet.
+3. Document summary still depends on Feishu app scopes and document-level permissions being granted correctly.
+4. There is no persistent conversation memory, structured logging, monitoring, or multi-agent layer yet.
+5. The service is not deployed to a fixed public environment yet.
 
 ## Important Paths
 

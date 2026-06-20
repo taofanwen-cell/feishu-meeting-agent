@@ -25,9 +25,8 @@ class DeepSeekService:
     async def generate_reply(self, user_text: str) -> str:
         """把用户文本发送给 DeepSeek，并返回文本结果。"""
 
-        payload = {
-            "model": self._settings.deepseek_model,
-            "messages": [
+        return await self._chat(
+            [
                 {
                     "role": "system",
                     "content": self._settings.deepseek_system_prompt,
@@ -36,7 +35,47 @@ class DeepSeekService:
                     "role": "user",
                     "content": user_text,
                 },
-            ],
+            ]
+        )
+
+    async def generate_document_summary(
+        self,
+        *,
+        document_title: str,
+        document_content: str,
+        user_request: str,
+    ) -> str:
+        """总结飞书文档正文。"""
+
+        request_text = user_request.strip() or "请总结这个文档。"
+        prompt = "\n\n".join(
+            [
+                f"用户要求：{request_text}",
+                f"文档标题：{document_title}",
+                "文档正文：",
+                document_content,
+            ]
+        )
+
+        return await self._chat(
+            [
+                {
+                    "role": "system",
+                    "content": self._settings.deepseek_document_summary_prompt,
+                },
+                {
+                    "role": "user",
+                    "content": prompt,
+                },
+            ]
+        )
+
+    async def _chat(self, messages: list[dict[str, str]]) -> str:
+        """发送聊天补全请求并返回文本。"""
+
+        payload = {
+            "model": self._settings.deepseek_model,
+            "messages": messages,
             "stream": False,
         }
 
