@@ -13,7 +13,7 @@
 
 ## Long-running Collaboration Memory
 
-1. Before starting a new task, read `project_memory/CURRENT_STATE.md`, `project_memory/NEXT_STEPS.md`, and `project_memory/WORKLOG.md`.
+1. Before starting a new task, read `project_memory/CURRENT_STATE.md`, `project_memory/NEXT_STEPS.md`, `project_memory/WORKLOG.md`, and `project_memory/BUGS.md`.
 2. If the task touches startup, debugging, Feishu console setup, ngrok, Git push, or local proxy settings, also read `project_memory/RUNBOOK.md`.
 3. After any meaningful change, update the memory files so the repository state remains more trustworthy than chat memory.
 4. If code, runtime behavior, and docs disagree, trust the latest code and verified runtime result, then update the docs immediately.

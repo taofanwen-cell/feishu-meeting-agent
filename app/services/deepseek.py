@@ -23,7 +23,7 @@ class DeepSeekService:
         await self._client.aclose()
 
     async def generate_reply(self, user_text: str) -> str:
-        """把用户文本发送给 DeepSeek，并返回文本结果。"""
+        """把用户文本发给 DeepSeek，并返回文本结果。"""
 
         return await self._chat(
             [

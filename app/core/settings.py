@@ -15,12 +15,24 @@ class Settings(BaseSettings):
     app_env: str = "dev"
     app_host: str = "0.0.0.0"
     app_port: int = 8000
+    app_public_base_url: str | None = None
 
     feishu_app_id: str
     feishu_app_secret: str
     feishu_verification_token: str
     feishu_base_url: str = "https://open.feishu.cn"
     feishu_reply_in_thread: bool = False
+    feishu_calendar_default_id: str | None = None
+    feishu_oauth_redirect_uri: str | None = None
+    feishu_oauth_redirect_path: str = "/auth/feishu/callback"
+    feishu_oauth_scope: str = (
+        "offline_access auth:user.id:read "
+        "calendar:calendar:readonly calendar:calendar.event:read"
+    )
+    feishu_oauth_state_ttl_seconds: int = 600
+
+    calendar_timezone_name: str = "Asia/Shanghai"
+    calendar_timezone_offset_hours: int = 8
 
     deepseek_api_key: str
     deepseek_base_url: str = "https://api.deepseek.com"
@@ -35,6 +47,9 @@ class Settings(BaseSettings):
         "如果原文没有提到某类信息，就明确写“未提及”，不要编造。"
     )
     document_summary_max_chars: int = 12000
+
+    user_token_store_path: str = "runtime_data/user_tokens.json"
+    user_access_token_refresh_buffer_seconds: int = 300
 
     http_timeout_seconds: float = 30.0
 

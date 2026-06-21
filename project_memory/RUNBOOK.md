@@ -85,6 +85,40 @@ At minimum, subscribe to:
 
 - `im.message.receive_v1`
 
+## Additional Setup for User OAuth Calendar Query
+
+The new personal-calendar flow uses `user_access_token`, not `tenant_access_token`.
+
+Current local config fields:
+
+```text
+APP_PUBLIC_BASE_URL=https://your-ngrok-domain.ngrok-free.dev
+FEISHU_OAUTH_REDIRECT_URI=
+FEISHU_OAUTH_REDIRECT_PATH=/auth/feishu/callback
+FEISHU_OAUTH_SCOPE=offline_access auth:user.id:read user_profile calendar:calendar:readonly calendar:calendar.event:read
+USER_TOKEN_STORE_PATH=runtime_data/user_tokens.json
+```
+
+Recommended setup:
+
+1. Set `APP_PUBLIC_BASE_URL` to the current ngrok public domain.
+2. If you want to use a fully explicit callback, set `FEISHU_OAUTH_REDIRECT_URI`; otherwise the code will derive:
+   - `{APP_PUBLIC_BASE_URL}/auth/feishu/callback`
+3. In Feishu developer console, configure the same callback URL in the app’s OAuth redirect / callback configuration.
+4. Make sure the app permissions and the OAuth scope align with:
+   - `offline_access`
+   - `auth:user.id:read`
+   - `user_profile`
+   - `calendar:calendar:readonly`
+   - `calendar:calendar.event:read`
+
+Important limitation:
+
+1. If the callback URL configured in Feishu does not exactly match the URL used at runtime, OAuth code exchange will fail.
+2. If ngrok changes, you must update both:
+   - Feishu event subscription URL
+   - Feishu OAuth callback URL
+
 ## Additional Setup for Document Summary
 
 To let the bot read Feishu documents, the app must have the right API scopes and the target document must also grant document-level access.
@@ -101,17 +135,6 @@ Current implementation scope:
 1. direct `/docx/` links are supported
 2. `wiki` links are supported only when the node resolves to a `docx` document
 3. legacy `/docs/` links are intentionally not supported
-
-If document reading fails even though the app scopes are enabled, check document-level access:
-
-1. the document may need to be shared to the app or bot as a collaborator
-2. for wiki content, the app or bot may need wiki member access or document collaborator access
-
-The official Feishu docs distinguish between:
-
-1. app permission: whether the app can call the API at all
-2. document permission: whether the app is allowed to access that specific document
-3. message permission: whether the app can query the original group message content by `message_id`
 
 ## Group Behavior
 
@@ -136,7 +159,17 @@ Check in this order:
 5. the verification token matches `.env`
 6. Encrypt Key is still off
 7. `im.message.receive_v1` is really subscribed
-8. the incoming message type is expected
+8. each variable in `.env` is still on its own line
+
+### The bot cannot query my personal calendar
+
+Check in this order:
+
+1. whether the user has already clicked the OAuth authorization link
+2. whether Feishu OAuth callback URL is configured and matches the current runtime URL
+3. whether the app scopes and OAuth scopes include user identity and calendar read permissions
+4. whether `runtime_data/user_tokens.json` has a saved authorization record
+5. whether the saved record can still refresh successfully
 
 ### The bot replies normally but does not summarize the document
 
@@ -148,14 +181,6 @@ Check in this order:
 4. whether the app has `docx:document:readonly`
 5. whether the app has `wiki:node:read` when using a wiki link
 6. whether the document itself has been shared to the app or bot
-
-### SDK worked yesterday but webhook does not work today
-
-Usually this means the mode changed:
-
-1. yesterday may have been SDK long connection mode
-2. today may be FastAPI webhook plus ngrok mode
-3. do not mix both modes on the same main path
 
 ### GitHub push fails
 
@@ -173,6 +198,17 @@ If you want local repository proxy config:
 git config --local http.proxy http://127.0.0.1:7897
 git config --local https.proxy http://127.0.0.1:7897
 ```
+
+## How to Test User OAuth Calendar Query
+
+1. make sure `APP_PUBLIC_BASE_URL` points to the current ngrok domain
+2. make sure Feishu console has the same OAuth callback URL
+3. send one of these messages in the Feishu group:
+   - `我今天有什么会议`
+   - `我明天有会议吗`
+4. the bot should return an authorization link if the user has not authorized yet
+5. click the authorization link and complete the OAuth flow
+6. after the browser shows “授权成功”, go back to the Feishu group and send the same calendar query again
 
 ## How to Test Document Summary
 

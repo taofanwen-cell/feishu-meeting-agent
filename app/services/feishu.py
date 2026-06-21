@@ -4,6 +4,7 @@ import re
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, tzinfo
 from typing import Any
 
 import httpx
@@ -40,6 +41,68 @@ class FeishuMessageSnapshot:
     message_type: str
     content: str
     mentions: list[dict[str, Any]]
+
+
+@dataclass(frozen=True, slots=True)
+class FeishuCalendar:
+    """机器人或用户当前可访问的日历。"""
+
+    calendar_id: str
+    summary: str
+    calendar_type: str
+
+
+@dataclass(frozen=True, slots=True)
+class FeishuEventTime:
+    """飞书日程时间结构。"""
+
+    timestamp: int | None
+    date: str | None
+    timezone_name: str | None
+
+    def to_datetime(self, target_tz: tzinfo) -> datetime | None:
+        """把秒级时间戳转成指定时区时间。"""
+
+        if self.timestamp is None:
+            return None
+        return datetime.fromtimestamp(self.timestamp, target_tz)
+
+
+@dataclass(frozen=True, slots=True)
+class FeishuCalendarEvent:
+    """飞书日程事件。"""
+
+    calendar_id: str
+    event_id: str
+    summary: str
+    description: str
+    start_time: FeishuEventTime
+    end_time: FeishuEventTime
+    is_all_day: bool
+    status: str
+    location: str
+
+
+@dataclass(frozen=True, slots=True)
+class FeishuUserTokenBundle:
+    """用户授权换回来的 token 数据。"""
+
+    access_token: str
+    refresh_token: str | None
+    expires_in: int
+    refresh_token_expires_in: int | None
+    scope: str
+    token_type: str
+
+
+@dataclass(frozen=True, slots=True)
+class FeishuUserProfile:
+    """使用 user_access_token 获取到的用户身份信息。"""
+
+    open_id: str | None
+    user_id: str | None
+    union_id: str | None
+    name: str
 
 
 class FeishuService:
@@ -85,15 +148,14 @@ class FeishuService:
             )
             response.raise_for_status()
 
-            response_data = response.json()
-            if response_data.get("code") != 0:
+            payload = response.json()
+            if payload.get("code") != 0:
                 raise RuntimeError(
-                    f"获取 tenant_access_token 失败：{response_data.get('msg', 'unknown error')}"
+                    f"获取 tenant_access_token 失败：{payload.get('msg', 'unknown error')}"
                 )
 
-            expire_seconds = int(response_data["expire"])
-            self._tenant_access_token = response_data["tenant_access_token"]
-            self._tenant_access_token_expire_at = time.time() + expire_seconds - 300
+            self._tenant_access_token = str(payload["tenant_access_token"])
+            self._tenant_access_token_expire_at = time.time() + int(payload["expire"]) - 300
             return self._tenant_access_token
 
     async def reply_text(self, message_id: str, text: str) -> None:
@@ -112,26 +174,24 @@ class FeishuService:
         )
         response.raise_for_status()
 
-        response_data = response.json()
-        if response_data.get("code") != 0:
-            raise RuntimeError(
-                f"回复飞书消息失败：{response_data.get('msg', 'unknown error')}"
-            )
+        payload = response.json()
+        if payload.get("code") != 0:
+            raise RuntimeError(f"回复飞书消息失败：{payload.get('msg', 'unknown error')}")
 
     async def get_message_snapshot(self, message_id: str) -> FeishuMessageSnapshot:
         """根据 message_id 获取消息详情。"""
 
-        response_data = await self._get(f"/open-apis/im/v1/messages/{message_id}")
-        items = response_data.get("data", {}).get("items", [])
+        payload = await self._get(f"/open-apis/im/v1/messages/{message_id}")
+        items = payload.get("data", {}).get("items", [])
         if not items:
             raise RuntimeError("飞书没有返回消息详情。")
 
         item = items[0]
         body = item.get("body", {})
         return FeishuMessageSnapshot(
-            message_id=item.get("message_id", message_id),
-            message_type=item.get("msg_type", ""),
-            content=body.get("content", "") or "",
+            message_id=str(item.get("message_id") or message_id),
+            message_type=str(item.get("msg_type") or ""),
+            content=str(body.get("content") or ""),
             mentions=item.get("mentions", []) or [],
         )
 
@@ -162,29 +222,234 @@ class FeishuService:
 
         return title, content
 
-    async def _resolve_docx_document_id(
+    async def list_accessible_calendars(self) -> list[FeishuCalendar]:
+        """列出机器人身份可访问的日历。"""
+
+        payload = await self._get("/open-apis/calendar/v4/calendars")
+        return _parse_calendar_list(payload.get("data", {}).get("calendar_list", []))
+
+    async def get_target_calendar(self) -> FeishuCalendar:
+        """返回当前项目用于查询日程的目标日历。"""
+
+        calendars = await self.list_accessible_calendars()
+        if not calendars:
+            raise RuntimeError("机器人当前没有可访问的飞书日历。")
+
+        if self._settings.feishu_calendar_default_id:
+            for calendar in calendars:
+                if calendar.calendar_id == self._settings.feishu_calendar_default_id:
+                    return calendar
+
+            raise RuntimeError(
+                "FEISHU_CALENDAR_DEFAULT_ID 不在机器人当前可访问的日历列表里。"
+            )
+
+        for calendar in calendars:
+            if calendar.calendar_type == "primary":
+                return calendar
+
+        return calendars[0]
+
+    async def list_calendar_events(
         self,
-        reference: FeishuDocumentReference,
-    ) -> str:
+        *,
+        calendar_id: str,
+        start_time: int,
+        end_time: int,
+    ) -> list[FeishuCalendarEvent]:
+        """查询机器人身份下指定时间范围内的事件。"""
+
+        tenant_access_token = await self.get_tenant_access_token()
+        return await self._list_calendar_events_with_token(
+            access_token=tenant_access_token,
+            calendar_id=calendar_id,
+            start_time=start_time,
+            end_time=end_time,
+        )
+
+    async def exchange_code_for_user_access_token(
+        self,
+        *,
+        code: str,
+        redirect_uri: str,
+    ) -> FeishuUserTokenBundle:
+        """用 OAuth code 换取 user_access_token。"""
+
+        response = await self._client.post(
+            "/open-apis/authen/v2/oauth/token",
+            json={
+                "grant_type": "authorization_code",
+                "client_id": self._settings.feishu_app_id,
+                "client_secret": self._settings.feishu_app_secret,
+                "code": code,
+                "redirect_uri": redirect_uri,
+            },
+        )
+        response.raise_for_status()
+
+        payload = _unwrap_response_json(response.json())
+        access_token = str(payload.get("access_token") or "").strip()
+        if not access_token:
+            raise RuntimeError("飞书没有返回 user_access_token。")
+
+        return FeishuUserTokenBundle(
+            access_token=access_token,
+            refresh_token=_none_if_empty(payload.get("refresh_token")),
+            expires_in=int(payload.get("expires_in") or 0),
+            refresh_token_expires_in=_coerce_int(payload.get("refresh_token_expires_in")),
+            scope=str(payload.get("scope") or "").strip(),
+            token_type=str(payload.get("token_type") or "Bearer").strip(),
+        )
+
+    async def refresh_user_access_token(
+        self,
+        *,
+        refresh_token: str,
+    ) -> FeishuUserTokenBundle:
+        """使用 refresh_token 刷新 user_access_token。"""
+
+        response = await self._client.post(
+            "/open-apis/authen/v2/oauth/token",
+            json={
+                "grant_type": "refresh_token",
+                "client_id": self._settings.feishu_app_id,
+                "client_secret": self._settings.feishu_app_secret,
+                "refresh_token": refresh_token,
+            },
+        )
+        response.raise_for_status()
+
+        payload = _unwrap_response_json(response.json())
+        access_token = str(payload.get("access_token") or "").strip()
+        if not access_token:
+            raise RuntimeError("飞书刷新后没有返回新的 user_access_token。")
+
+        return FeishuUserTokenBundle(
+            access_token=access_token,
+            refresh_token=_none_if_empty(payload.get("refresh_token")) or refresh_token,
+            expires_in=int(payload.get("expires_in") or 0),
+            refresh_token_expires_in=_coerce_int(payload.get("refresh_token_expires_in")),
+            scope=str(payload.get("scope") or "").strip(),
+            token_type=str(payload.get("token_type") or "Bearer").strip(),
+        )
+
+    async def get_user_profile(self, user_access_token: str) -> FeishuUserProfile:
+        """使用 user_access_token 获取当前授权用户身份。"""
+
+        response = await self._client.get(
+            "/open-apis/authen/v1/user_info",
+            headers={"Authorization": f"Bearer {user_access_token}"},
+        )
+        response.raise_for_status()
+
+        payload = _unwrap_response_json(response.json())
+        return FeishuUserProfile(
+            open_id=_none_if_empty(payload.get("open_id")),
+            user_id=_none_if_empty(payload.get("user_id")),
+            union_id=_none_if_empty(payload.get("union_id")),
+            name=str(payload.get("name") or "未命名用户").strip(),
+        )
+
+    async def get_user_target_calendar(self, user_access_token: str) -> FeishuCalendar:
+        """返回当前授权用户用于查询日程的目标日历。"""
+
+        calendars = await self.list_user_calendars(user_access_token)
+        if not calendars:
+            raise RuntimeError("当前授权用户没有可访问的飞书日历。")
+
+        if self._settings.feishu_calendar_default_id:
+            for calendar in calendars:
+                if calendar.calendar_id == self._settings.feishu_calendar_default_id:
+                    return calendar
+
+        for calendar in calendars:
+            if calendar.calendar_type == "primary":
+                return calendar
+
+        return calendars[0]
+
+    async def list_user_calendars(self, user_access_token: str) -> list[FeishuCalendar]:
+        """列出当前授权用户可访问的日历。"""
+
+        payload = await self._get_with_bearer(
+            "/open-apis/calendar/v4/calendars",
+            access_token=user_access_token,
+        )
+        return _parse_calendar_list(payload.get("data", {}).get("calendar_list", []))
+
+    async def list_user_calendar_events(
+        self,
+        *,
+        user_access_token: str,
+        calendar_id: str,
+        start_time: int,
+        end_time: int,
+    ) -> list[FeishuCalendarEvent]:
+        """查询用户身份下指定时间范围内的事件。"""
+
+        return await self._list_calendar_events_with_token(
+            access_token=user_access_token,
+            calendar_id=calendar_id,
+            start_time=start_time,
+            end_time=end_time,
+        )
+
+    async def _list_calendar_events_with_token(
+        self,
+        *,
+        access_token: str,
+        calendar_id: str,
+        start_time: int,
+        end_time: int,
+    ) -> list[FeishuCalendarEvent]:
+        """使用指定身份 token 查询事件列表。"""
+
+        events: list[FeishuCalendarEvent] = []
+        page_token = ""
+
+        while True:
+            params = {
+                "start_time": str(start_time),
+                "end_time": str(end_time),
+                "page_size": "50",
+            }
+            if page_token:
+                params["page_token"] = page_token
+
+            payload = await self._get_with_bearer(
+                f"/open-apis/calendar/v4/calendars/{calendar_id}/events",
+                access_token=access_token,
+                params=params,
+            )
+            data = payload.get("data", {})
+            for item in data.get("items", []):
+                events.append(_parse_calendar_event(calendar_id, item))
+
+            if not data.get("has_more"):
+                break
+
+            page_token = str(data.get("page_token") or "").strip()
+            if not page_token:
+                break
+
+        return sorted(events, key=_calendar_event_sort_key)
+
+    async def _resolve_docx_document_id(self, reference: FeishuDocumentReference) -> str:
         """把文档链接解析成 docx 文档 ID。"""
 
         if reference.kind == "docx":
             return reference.token
 
-        wiki_node = await self._get(
+        payload = await self._get(
             "/open-apis/wiki/v2/spaces/get_node",
             params={"token": reference.token},
         )
-        node = wiki_node.get("data", {}).get("node", {})
+        node = payload.get("data", {}).get("node", {})
         obj_type = node.get("obj_type")
         obj_token = node.get("obj_token")
-
         if obj_type != "docx" or not obj_token:
-            raise RuntimeError(
-                "当前只支持新版 docx 文档，暂不支持其他知识库节点类型。"
-            )
-
-        return obj_token
+            raise RuntimeError("当前只支持新版本 docx 文档，暂不支持其他知识库节点类型。")
+        return str(obj_token)
 
     async def _get(
         self,
@@ -195,20 +460,24 @@ class FeishuService:
         """发送带应用身份鉴权的 GET 请求。"""
 
         tenant_access_token = await self.get_tenant_access_token()
+        return await self._get_with_bearer(path, access_token=tenant_access_token, params=params)
+
+    async def _get_with_bearer(
+        self,
+        path: str,
+        *,
+        access_token: str,
+        params: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """发送带 Bearer token 的 GET 请求。"""
+
         response = await self._client.get(
             path,
-            headers={"Authorization": f"Bearer {tenant_access_token}"},
+            headers={"Authorization": f"Bearer {access_token}"},
             params=params,
         )
         response.raise_for_status()
-
-        response_data = response.json()
-        if response_data.get("code") != 0:
-            raise RuntimeError(
-                f"飞书接口调用失败：{response_data.get('msg', 'unknown error')}"
-            )
-
-        return response_data
+        return _validate_openapi_response(response.json())
 
 
 def extract_user_text(event: MessageCallbackEvent) -> str:
@@ -252,10 +521,8 @@ def _extract_message_text_without_cleanup(message_type: str, content: str) -> st
     payload = json.loads(content)
     if message_type == "text":
         return str(payload.get("text", ""))
-
     if message_type in {"post", "interactive"}:
         return _flatten_rich_payload(payload)
-
     return ""
 
 
@@ -272,18 +539,14 @@ def _flatten_lines(payload: Any) -> list[str]:
     if isinstance(payload, list):
         lines: list[str] = []
         for item in payload:
-            item_lines = _flatten_lines(item)
-            if item_lines:
-                lines.extend(item_lines)
+            lines.extend(_flatten_lines(item))
         return lines
 
     if isinstance(payload, dict):
         if "content" in payload and isinstance(payload["content"], list):
             lines = _flatten_lines(payload["content"])
             title = str(payload.get("title", "")).strip()
-            if title:
-                return [title, *lines]
-            return lines
+            return [title, *lines] if title else lines
 
         tag = payload.get("tag")
         if tag == "text":
@@ -305,7 +568,7 @@ def _flatten_lines(payload: Any) -> list[str]:
             return _flatten_lines(payload["elements"])
 
         text = str(payload.get("text", "")).strip()
-        lines: list[str] = [text] if text else []
+        lines = [text] if text else []
         for key in ("fields", "options", "value"):
             value = payload.get(key)
             if isinstance(value, (list, dict)):
@@ -316,9 +579,7 @@ def _flatten_lines(payload: Any) -> list[str]:
     return [text] if text else []
 
 
-def extract_feishu_document_reference(
-    text: str,
-) -> FeishuDocumentReference | None:
+def extract_feishu_document_reference(text: str) -> FeishuDocumentReference | None:
     """从文本里提取支持的飞书文档链接。"""
 
     match = DOC_URL_PATTERN.search(text)
@@ -336,3 +597,121 @@ def contains_legacy_feishu_doc_url(text: str) -> bool:
     """判断是否包含当前版本不支持的旧版文档链接。"""
 
     return bool(LEGACY_DOC_URL_PATTERN.search(text))
+
+
+def _parse_calendar_list(items: list[dict[str, Any]]) -> list[FeishuCalendar]:
+    """把飞书日历列表转换成内部结构。"""
+
+    calendars: list[FeishuCalendar] = []
+    for item in items:
+        calendar_id = str(item.get("calendar_id") or "").strip()
+        if not calendar_id:
+            continue
+        calendars.append(
+            FeishuCalendar(
+                calendar_id=calendar_id,
+                summary=str(item.get("summary") or "").strip() or calendar_id,
+                calendar_type=str(item.get("type") or "").strip(),
+            )
+        )
+    return calendars
+
+
+def _parse_calendar_event(calendar_id: str, item: dict[str, Any]) -> FeishuCalendarEvent:
+    """把飞书事件转换成内部结构。"""
+
+    summary = str(item.get("summary") or "").strip() or "未命名会议"
+    description = str(item.get("description") or "").strip()
+    status = str(item.get("status") or "").strip()
+    location = _extract_location_name(item.get("location"))
+
+    return FeishuCalendarEvent(
+        calendar_id=calendar_id,
+        event_id=str(item.get("event_id") or "").strip(),
+        summary=summary,
+        description=description,
+        start_time=_parse_event_time(item.get("start_time")),
+        end_time=_parse_event_time(item.get("end_time")),
+        is_all_day=bool(item.get("is_all_day", False)),
+        status=status,
+        location=location,
+    )
+
+
+def _parse_event_time(payload: Any) -> FeishuEventTime:
+    """解析飞书事件中的时间字段。"""
+
+    if isinstance(payload, dict):
+        return FeishuEventTime(
+            timestamp=_coerce_int(payload.get("timestamp")),
+            date=_none_if_empty(payload.get("date")),
+            timezone_name=_none_if_empty(payload.get("timezone")),
+        )
+
+    return FeishuEventTime(
+        timestamp=_coerce_int(payload),
+        date=None,
+        timezone_name=None,
+    )
+
+
+def _extract_location_name(payload: Any) -> str:
+    """从 location 字段中提取地点。"""
+
+    if isinstance(payload, dict):
+        for key in ("name", "address", "display_name"):
+            value = str(payload.get(key) or "").strip()
+            if value:
+                return value
+        return ""
+    return str(payload or "").strip()
+
+
+def _calendar_event_sort_key(event: FeishuCalendarEvent) -> tuple[int, int | str, str]:
+    """给日程排序，优先按开始时间。"""
+
+    if event.start_time.timestamp is not None:
+        return (0, event.start_time.timestamp, event.summary)
+    if event.start_time.date:
+        return (1, event.start_time.date, event.summary)
+    return (2, event.summary, event.event_id)
+
+
+def _unwrap_response_json(payload: dict[str, Any]) -> dict[str, Any]:
+    """兼容飞书标准返回包装和 OAuth 风格直接返回。"""
+
+    if "code" in payload:
+        if payload.get("code") != 0:
+            raise RuntimeError(f"飞书接口调用失败：{payload.get('msg', 'unknown error')}")
+        data = payload.get("data")
+        return data if isinstance(data, dict) else payload
+    return payload
+
+
+def _validate_openapi_response(payload: dict[str, Any]) -> dict[str, Any]:
+    """校验标准 open-apis 返回，但保留原始包装结构。"""
+
+    if payload.get("code") != 0:
+        raise RuntimeError(f"飞书接口调用失败：{payload.get('msg', 'unknown error')}")
+    return payload
+
+
+def _coerce_int(value: Any) -> int | None:
+    """把飞书返回值安全转成整数。"""
+
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def _none_if_empty(value: Any) -> str | None:
+    """空字符串转成 None。"""
+
+    text = str(value or "").strip()
+    return text or None
