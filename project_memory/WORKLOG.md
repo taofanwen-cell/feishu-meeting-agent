@@ -6,6 +6,90 @@
 2. Only record work that was actually completed or verified.
 3. If an old conclusion becomes wrong later, add a new note instead of silently rewriting history.
 
+## 2026-07-06
+
+- Fixed a document-context follow-up bug in the multi-agent flow:
+  - Redis already contained the previous document result
+  - but `DocumentAgent` only recognized narrow phrases like `刚才那个文档`
+  - a real user message like `把刚才文档里的待办加到日历里` therefore failed to reuse saved context
+- Expanded follow-up recognition in:
+  - `app/agents/document_agent.py`
+  - added `刚才文档`
+  - added broader previous-document follow-up detection based on `文档 + 待办` or `文档 + 刚才/上个/前面`
+- Expanded calendar write trigger phrases in:
+  - `app/agents/calendar_agent.py`
+  - added phrases such as `加到日历` and `加到日历里`
+- Upgraded calendar write from explanation-only into a real create-event path:
+  - `app/agents/calendar_agent.py`
+  - `app/services/feishu.py`
+  - `app/services/user_tokens.py`
+  - `app/core/settings.py`
+- Added user-calendar event creation through Feishu Calendar OpenAPI:
+  - create event under the authorized user identity
+  - default to the next day at `09:00`
+  - create one 30-minute slot per todo
+  - use `message_id:index` as the idempotency key
+- Added a write-scope guard:
+  - existing read-only tokens are now detected
+  - the bot prompts the user to re-authorize when `calendar-create` scope is missing
+- Updated OAuth scope defaults so new authorizations request calendar-create capability.
+- Added the first uploaded-file summary path for Feishu chat messages:
+  - download message file resources through Feishu IM resource API
+  - extract text from `.pdf`, `.docx`, `.txt`, `.md`
+  - feed extracted text into the existing structured summary flow
+- Added local parsing support in:
+  - `app/services/document_parser.py`
+- Added `pypdf` to runtime dependencies for PDF extraction.
+
+- Fixed a Feishu mention-cleanup edge case after the multi-agent refactor:
+  - some incoming group messages arrived as plain text like `@AgentTest_1 你好123`
+  - the callback body did not include a structured `mentions` array for the bot
+  - ChatAgent therefore received the bot display name as part of the user text
+- Added a configurable bot display-name cleanup path:
+  - `FEISHU_BOT_DISPLAY_NAMES`
+  - `app/main.py::normalize_incoming_user_text(...)`
+- Updated `.env` and `.env.example` with the current bot display name:
+  - `AgentTest_1`
+
+- Refactored the project from single-file routing into a multi-agent structure under `app/agents`:
+  - `orchestrator.py`
+  - `chat_agent.py`
+  - `document_agent.py`
+  - `calendar_agent.py`
+- Added Redis-backed state management:
+  - `app/services/redis_service.py`
+  - `app/services/state_manager.py`
+- Changed `app/main.py` so it now acts mainly as:
+  - FastAPI API Gateway
+  - Feishu webhook entry
+  - OAuth entry/callback holder
+  - orchestrator caller
+- Migrated existing capabilities into child agents instead of leaving them in `app/main.py`:
+  - basic chat
+  - document summary
+  - personal calendar query
+- Added orchestrator behaviors:
+  - intent classification with DeepSeek
+  - routing guardrails for `chat / document / calendar`
+  - serial mixed-intent execution
+  - result aggregation
+- Added Redis settings and dependency:
+  - `REDIS_URL`
+  - `REDIS_SESSION_TTL_SECONDS`
+  - `REDIS_HISTORY_TTL_SECONDS`
+  - `REDIS_RESULT_TTL_SECONDS`
+  - `ORCHESTRATOR_HISTORY_LIMIT`
+  - `redis>=5.2,<9.0`
+- Rewrote `.env.example` and updated `.env` so new runtime fields are visible and the old malformed prompt line is gone.
+- Verified Python syntax by compiling:
+  - `python -m compileall app`
+- Verified virtual environment imports for:
+  - `redis`
+  - `app.main`
+- Confirmed an environment prerequisite for the new architecture:
+  - local Redis was not listening on `127.0.0.1:6379`
+  - therefore the post-refactor end-to-end Feishu retest is still pending
+
 ## 2026-06-21
 
 - Diagnosed the post-OAuth personal-calendar failure where the bot said:

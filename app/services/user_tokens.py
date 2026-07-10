@@ -148,6 +148,27 @@ class UserTokenService:
             self._save_records()
         return refreshed_record
 
+    @staticmethod
+    def has_scope(record: StoredUserToken, scope_name: str) -> bool:
+        """判断一条授权记录是否包含指定 scope。"""
+
+        granted_scopes = {
+            item.strip()
+            for item in str(record.scope or "").split()
+            if item.strip()
+        }
+        return scope_name in granted_scopes
+
+    @classmethod
+    def has_any_scope(
+        cls,
+        record: StoredUserToken,
+        scope_names: tuple[str, ...] | list[str],
+    ) -> bool:
+        """判断授权记录是否至少具备一项候选 scope。"""
+
+        return any(cls.has_scope(record, scope_name) for scope_name in scope_names)
+
     def get_redirect_uri(self) -> str:
         """返回当前 OAuth 回调地址。"""
 

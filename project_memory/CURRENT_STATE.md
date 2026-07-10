@@ -3,86 +3,96 @@
 ## Project Position
 
 - Long-term goal: a multi-agent Feishu meeting assistant.
-- Current stage: stabilize a single-service base that can receive Feishu messages and reply through DeepSeek.
+- Current stage: the single-service bot has been refactored into a lightweight multi-agent architecture while keeping the existing Feishu webhook path.
 
 ## Implemented Today
 
-- FastAPI service entry lives in `app/main.py`.
-- Health endpoint: `GET /health`
-- Feishu webhook endpoint: `POST /webhook/feishu/event`
-- Feishu integration already covers:
-  - tenant access token
-  - event reception
-  - reply by message ID
-- DeepSeek integration already covers chat completion replies.
-- Document summary flow has been added:
-  - parse Feishu `/docx/` links directly
-  - resolve `wiki` links to `docx` when the wiki node points to a docx document
-  - fetch document title and raw text content from Feishu doc APIs
-  - send the content to DeepSeek for structured summary
-- Calendar query flow has been added:
-  - detect messages such as `我今天有什么会议`, `今天日程`, `今天安排`
-  - detect messages such as `我明天有会议吗`
-  - detect ambiguous questions such as `我什么时候有会议`
-  - return an OAuth authorization link when the sender has not granted calendar access yet
-  - query the sender’s own calendar after OAuth succeeds
-- Calendar follow-up support has been added:
-  - detect ambiguous questions such as `我什么时候有会议`
-  - ask the user which day to query instead of falling back to generic chat
-  - continue short follow-up turns such as `明天呢`
-  - support direct relative-date questions such as `我明天有会议吗`
-- User OAuth flow has been added:
-  - local login entry: `/auth/feishu/login`
-  - local callback entry: `/auth/feishu/callback`
-  - local token store: `runtime_data/user_tokens.json`
-  - automatic user token refresh
-- Incoming message parsing has been strengthened:
-  - supports plain `text` messages
-  - supports rich `post` messages with hyperlink tags
-  - can retry link extraction by querying message detail with `message_id`
-- Startup script is ready in `start.ps1`.
-- Environment loading is ready through `.env`.
+- FastAPI still acts as the API Gateway:
+  - `GET /health`
+  - `POST /webhook/feishu/event`
+  - `GET /auth/feishu/login`
+  - `GET /auth/feishu/callback`
+- A new multi-agent layer now exists under `app/agents`:
+  - `orchestrator.py`
+  - `chat_agent.py`
+  - `document_agent.py`
+  - `calendar_agent.py`
+- The orchestrator now handles:
+  - intent classification with DeepSeek
+  - task routing to child agents
+  - multi-intent splitting such as `document + calendar`
+  - result aggregation
+  - conversation state persistence
+- A Redis state layer has been added:
+  - `app/services/redis_service.py`
+  - `app/services/state_manager.py`
+- Redis key usage now follows:
+  - `user:{user_id}:session`
+  - `user:{user_id}:intent`
+  - `user:{user_id}:history`
+  - `user:{user_id}:result:{agent_name}`
+- Existing functional paths were migrated into agents instead of being left inside `app/main.py`:
+  - basic chat reply
+  - Feishu document summary
+  - uploaded file summary for chat-uploaded `.pdf` / `.docx` / `.txt` / `.md`
+  - personal calendar query through user OAuth
+- Calendar follow-up is now intended to rely on Redis intent/history state instead of old in-process memory.
+- Mixed-intent execution is currently serial:
+  - document first when document signals exist
+  - calendar second when calendar signals exist
 
 ## Verified Runtime Status
 
-- The local service has already run successfully on `127.0.0.1:8000`.
-- The end-to-end path has already been verified once in a Feishu group:
-  - `@AgentTest_1` in the group
-  - Feishu event reaches the local FastAPI service
-  - DeepSeek generates a reply
-  - Feishu sends the reply back to the group
-- Git has already been initialized and pushed to GitHub.
-- The document summary path has passed local compile and parsing checks, but still needs one fully verified real Feishu document retest.
-- The old tenant-based calendar query path passed local compile plus live Feishu API checks.
-- Live API verification confirmed that the current `tenant_access_token` identity sees the bot calendar `AgentTest_1` as its primary calendar.
-- The calendar follow-up routing has passed local function-level checks for:
-  - `我什么时候有会议`
-  - `明天呢`
-  - `我明天有会议吗`
-- The OAuth login route has passed local route-level checks and correctly redirects to the Feishu authorization URL.
+- Python syntax check passed:
+  - `python -m compileall app`
+- The project virtual environment can now import:
+  - `fastapi`
+  - `pydantic-settings`
+  - `redis`
+- Import check passed for:
+  - `app.main`
+- Local config parsing passed for:
+  - `REDIS_URL`
+  - `ORCHESTRATOR_HISTORY_LIMIT`
+  - `DEEPSEEK_SYSTEM_PROMPT`
+- Redis package has been installed into `.venv`.
+- As of 2026-07-10, the local runtime chain has been re-verified:
+  - Redis reachable at `127.0.0.1:6379`
+  - FastAPI healthy on `127.0.0.1:8000`
+  - ngrok tunnel healthy on `https://breeches-rosy-charity.ngrok-free.dev`
+  - real Feishu group tests passed for:
+    - plain chat reply
+    - document summary
+    - uploaded file summary
+    - personal calendar query
+    - document todo -> calendar write after re-authorization
 
 ## Important Decisions
 
-1. This project currently uses webhook mode, not Feishu SDK long connection mode.
-2. Feishu must use `Event Subscriptions -> Send events to developer server`, not callback configuration for this project path.
-3. Encrypt Key is intentionally off for the current implementation.
-4. No fallback or legacy compatibility logic should be added.
-5. The current document summary path only supports modern `docx` documents and wiki nodes that resolve to `docx`.
-6. If document links are embedded in card-style or rich text messages, the app may also need message-detail query permissions to recover the real link.
-7. The personal-calendar path now uses `user_access_token` after OAuth.
-8. The bot-calendar path based on `tenant_access_token` still exists in the Feishu service layer, but personal queries no longer rely on it.
-9. The new calendar follow-up memory is intentionally lightweight and in-process only.
+1. FastAPI webhook mode remains the main entry; SDK long connection mode is still not used.
+2. Redis is now a required infrastructure dependency for the multi-agent state layer.
+3. User OAuth token storage remains file-based for now:
+   - `runtime_data/user_tokens.json`
+4. Mixed-intent execution is serial, not parallel, to keep result passing simple and deterministic.
+5. CalendarAgent now supports both:
+   - querying personal meetings through `user_access_token`
+   - creating calendar events from document todos or direct natural-language write requests
+6. Calendar write currently uses a safe default scheduling policy when the user gives no explicit date:
+   - default to the next day
+   - start from `09:00`
+   - create one 30-minute event per todo
+7. When the orchestrator cannot get a valid plan from DeepSeek, it falls back to narrow business guardrails for `document`, `calendar`, and `chat`.
 
 ## Known Limits
 
-1. The current runtime depends on the local machine and ngrok.
-2. The ngrok public URL may change and then must be updated in Feishu console.
-3. Document summary still depends on Feishu app scopes and document-level permissions being granted correctly.
-4. There is no persistent conversation memory, structured logging, monitoring, or multi-agent layer yet.
-5. The service is not deployed to a fixed public environment yet.
-6. The OAuth callback URL must match the current ngrok/public URL exactly, or user authorization will fail.
-7. The follow-up memory is not shared across restarts and expires automatically after a short TTL.
-8. The user token store is local-file based and not suitable for multi-instance deployment yet.
+1. The refactored app will fail at startup if Redis is not reachable.
+2. Real Feishu verification has been re-run, but file-node-style knowledge-base links still need separate coverage if that path becomes important.
+3. Existing saved user tokens may only have read scopes; users must re-authorize after adding calendar-create scope.
+4. Calendar write currently does not infer complex time expressions like “明天下午 3 点” into exact slots yet.
+5. User OAuth token storage is still local-file based and not suitable for multi-instance deployment.
+6. Uploaded file summary currently targets files sent in chat messages; knowledge-base file nodes behind some `wiki` links may still require a separate download path.
+7. Document summary still depends on Feishu document permissions and app scopes being correct.
+8. The service still depends on the local machine plus ngrok.
 
 ## Important Paths
 
@@ -93,10 +103,11 @@
 - Work log: `project_memory/WORKLOG.md`
 - Next steps: `project_memory/NEXT_STEPS.md`
 - App entry: `app/main.py`
+- Orchestrator: `app/agents/orchestrator.py`
+- Agent package: `app/agents`
+- Redis service: `app/services/redis_service.py`
+- State manager: `app/services/state_manager.py`
 - Settings: `app/core/settings.py`
-- Feishu service: `app/services/feishu.py`
-- DeepSeek service: `app/services/deepseek.py`
-- Startup script: `start.ps1`
 
 ## Recommended Read Order
 

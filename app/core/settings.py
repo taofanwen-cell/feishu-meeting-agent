@@ -23,11 +23,13 @@ class Settings(BaseSettings):
     feishu_base_url: str = "https://open.feishu.cn"
     feishu_reply_in_thread: bool = False
     feishu_calendar_default_id: str | None = None
+    feishu_bot_display_names: str = "AgentTest_1"
     feishu_oauth_redirect_uri: str | None = None
     feishu_oauth_redirect_path: str = "/auth/feishu/callback"
     feishu_oauth_scope: str = (
         "offline_access auth:user.id:read "
-        "calendar:calendar:readonly calendar:calendar.event:read"
+        "calendar:calendar:readonly calendar:calendar.event:read "
+        "calendar:calendar.event:create"
     )
     feishu_oauth_state_ttl_seconds: int = 600
 
@@ -37,16 +39,14 @@ class Settings(BaseSettings):
     deepseek_api_key: str
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_model: str = "deepseek-v4-flash"
-    deepseek_system_prompt: str = (
-        "你是一个飞书机器人，请直接、准确、简洁地使用中文回复用户。"
-    )
-    deepseek_document_summary_prompt: str = (
-        "你是一个文档总结助手。"
-        "请基于用户给出的飞书文档正文，用中文输出简洁、准确、结构化的总结。"
-        "优先给出：1. 核心结论；2. 关键待办；3. 风险、问题或待确认项。"
-        "如果原文没有提到某类信息，就明确写“未提及”，不要编造。"
-    )
+    deepseek_system_prompt: str = "你是一个飞书机器人，请直接、准确、简洁地使用中文回复用户。"
     document_summary_max_chars: int = 12000
+
+    redis_url: str = "redis://127.0.0.1:6379/0"
+    redis_session_ttl_seconds: int = 86400
+    redis_history_ttl_seconds: int = 86400
+    redis_result_ttl_seconds: int = 86400
+    orchestrator_history_limit: int = 10
 
     user_token_store_path: str = "runtime_data/user_tokens.json"
     user_access_token_refresh_buffer_seconds: int = 300

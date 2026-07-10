@@ -11,9 +11,26 @@ cd C:\ProgramData\Project_Test\feishu_agent
 
 The script will:
 
-1. create `.venv`
+1. create `.venv` when needed
 2. install or update dependencies
 3. start `uvicorn app.main:app --reload`
+
+Important prerequisite:
+
+1. Redis must already be reachable at `REDIS_URL`
+2. current default is:
+
+```text
+redis://127.0.0.1:6379/0
+```
+
+Quick local check:
+
+```powershell
+Test-NetConnection -ComputerName 127.0.0.1 -Port 6379
+```
+
+If Redis is not reachable, the refactored app will fail at startup.
 
 ## Health Check
 
@@ -87,7 +104,7 @@ At minimum, subscribe to:
 
 ## Additional Setup for User OAuth Calendar Query
 
-The new personal-calendar flow uses `user_access_token`, not `tenant_access_token`.
+The personal-calendar flow uses `user_access_token`, not `tenant_access_token`.
 
 Current local config fields:
 
@@ -95,7 +112,7 @@ Current local config fields:
 APP_PUBLIC_BASE_URL=https://your-ngrok-domain.ngrok-free.dev
 FEISHU_OAUTH_REDIRECT_URI=
 FEISHU_OAUTH_REDIRECT_PATH=/auth/feishu/callback
-FEISHU_OAUTH_SCOPE=offline_access auth:user.id:read user_profile calendar:calendar:readonly calendar:calendar.event:read
+FEISHU_OAUTH_SCOPE=offline_access auth:user.id:read calendar:calendar:readonly calendar:calendar.event:read
 USER_TOKEN_STORE_PATH=runtime_data/user_tokens.json
 ```
 
@@ -104,11 +121,10 @@ Recommended setup:
 1. Set `APP_PUBLIC_BASE_URL` to the current ngrok public domain.
 2. If you want to use a fully explicit callback, set `FEISHU_OAUTH_REDIRECT_URI`; otherwise the code will derive:
    - `{APP_PUBLIC_BASE_URL}/auth/feishu/callback`
-3. In Feishu developer console, configure the same callback URL in the app’s OAuth redirect / callback configuration.
+3. In Feishu developer console, configure the same callback URL in the app OAuth callback configuration.
 4. Make sure the app permissions and the OAuth scope align with:
    - `offline_access`
    - `auth:user.id:read`
-   - `user_profile`
    - `calendar:calendar:readonly`
    - `calendar:calendar.event:read`
 
@@ -146,6 +162,32 @@ Verification path:
 2. `@AgentTest_1` in the group
 3. if the bot replies, the current chain is working
 
+## Multi-Agent Architecture Notes
+
+The current runtime path is:
+
+```text
+Feishu webhook
+  -> FastAPI API Gateway
+  -> Orchestrator
+  -> ChatAgent / DocumentAgent / CalendarAgent
+  -> Redis state
+  -> Feishu reply API
+```
+
+Current Redis keys:
+
+- `user:{user_id}:session`
+- `user:{user_id}:intent`
+- `user:{user_id}:history`
+- `user:{user_id}:result:{agent_name}`
+
+Current capability boundaries:
+
+1. `ChatAgent`: plain chat and general explanation
+2. `DocumentAgent`: document reading, summary, and document follow-up based on saved result
+3. `CalendarAgent`: personal calendar query and read-only explanation for unsupported write requests
+
 ## Common Debug Paths
 
 ### The bot does not reply
@@ -154,12 +196,22 @@ Check in this order:
 
 1. the local service is still running
 2. `http://127.0.0.1:8000/health` still works
-3. ngrok is still online
-4. Feishu still points to the current ngrok URL
-5. the verification token matches `.env`
-6. Encrypt Key is still off
-7. `im.message.receive_v1` is really subscribed
-8. each variable in `.env` is still on its own line
+3. Redis is reachable
+4. ngrok is still online
+5. Feishu still points to the current ngrok URL
+6. the verification token matches `.env`
+7. Encrypt Key is still off
+8. `im.message.receive_v1` is really subscribed
+9. each variable in `.env` is still on its own line
+
+### The app cannot start after the multi-agent refactor
+
+Check in this order:
+
+1. whether Redis is reachable at `REDIS_URL`
+2. whether `.venv` dependencies have been installed
+3. whether `.env` still contains valid Feishu and DeepSeek values
+4. whether the current ngrok callback values are still correct
 
 ### The bot cannot query my personal calendar
 
@@ -199,24 +251,21 @@ git config --local http.proxy http://127.0.0.1:7897
 git config --local https.proxy http://127.0.0.1:7897
 ```
 
-## How to Test User OAuth Calendar Query
+## How to Test the Multi-Agent Refactor
 
-1. make sure `APP_PUBLIC_BASE_URL` points to the current ngrok domain
-2. make sure Feishu console has the same OAuth callback URL
-3. send one of these messages in the Feishu group:
-   - `我今天有什么会议`
-   - `我明天有会议吗`
-4. the bot should return an authorization link if the user has not authorized yet
-5. click the authorization link and complete the OAuth flow
-6. after the browser shows “授权成功”, go back to the Feishu group and send the same calendar query again
-
-## How to Test Document Summary
-
-1. make sure the app scopes above are enabled in Feishu developer console
-2. make sure the target document is a supported `docx` document or a wiki node that points to `docx`
-3. make sure the document has been shared in a way that lets the app read it
-4. send one of these messages in the Feishu group:
+1. make sure Redis is reachable
+2. make sure the current ngrok URL is configured in Feishu event subscription and OAuth callback
+3. start the app with `.\start.ps1`
+4. verify plain chat in Feishu:
+   - `你好`
+5. verify document summary:
    - `总结这个文档 https://xxx.feishu.cn/docx/xxxxxxxx`
-   - `请帮我提炼待办 https://xxx.feishu.cn/wiki/xxxxxxxx`
-   - `总结一下这个文档 [测试文档1](https://xxx.feishu.cn/docx/xxxxxxxx)`
-5. confirm the bot replies with the document title and summary result
+6. verify personal calendar query:
+   - `我今天有什么会议`
+7. verify mixed intent:
+   - `总结这个文档，然后看看我今天有什么会`
+8. verify document follow-up:
+   - `刚才那个文档里的待办`
+9. verify calendar follow-up:
+   - `我什么时候有会议`
+   - `明天呢`

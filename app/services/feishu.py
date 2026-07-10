@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import re
 import time
 import uuid
@@ -11,6 +12,9 @@ import httpx
 
 from app.core.settings import Settings
 from app.models.feishu import MessageCallbackEvent
+
+
+logger = logging.getLogger(__name__)
 
 
 DOC_URL_PATTERN = re.compile(
@@ -41,6 +45,14 @@ class FeishuMessageSnapshot:
     message_type: str
     content: str
     mentions: list[dict[str, Any]]
+
+
+@dataclass(frozen=True, slots=True)
+class FeishuMessageFileResource:
+    """飞书消息里的文件资源。"""
+
+    file_key: str
+    file_name: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,20 +174,35 @@ class FeishuService:
         """回复飞书消息。"""
 
         tenant_access_token = await self.get_tenant_access_token()
+        request_payload = {
+            "content": json.dumps({"text": text}, ensure_ascii=False),
+            "msg_type": "text",
+            "reply_in_thread": self._settings.feishu_reply_in_thread,
+            "uuid": uuid.uuid4().hex,
+        }
         response = await self._client.post(
             f"/open-apis/im/v1/messages/{message_id}/reply",
             headers={"Authorization": f"Bearer {tenant_access_token}"},
-            json={
-                "content": json.dumps({"text": text}, ensure_ascii=False),
-                "msg_type": "text",
-                "reply_in_thread": self._settings.feishu_reply_in_thread,
-                "uuid": uuid.uuid4().hex,
-            },
+            json=request_payload,
         )
+        if response.is_error:
+            logger.error(
+                "飞书回复接口 HTTP 失败: message_id=%s status=%s text_length=%s preview=%s body=%s",
+                message_id,
+                response.status_code,
+                len(text),
+                text[:200],
+                response.text,
+            )
         response.raise_for_status()
 
         payload = response.json()
         if payload.get("code") != 0:
+            logger.error(
+                "飞书回复接口业务失败: message_id=%s response=%s",
+                message_id,
+                payload,
+            )
             raise RuntimeError(f"回复飞书消息失败：{payload.get('msg', 'unknown error')}")
 
     async def get_message_snapshot(self, message_id: str) -> FeishuMessageSnapshot:
@@ -194,6 +221,31 @@ class FeishuService:
             content=str(body.get("content") or ""),
             mentions=item.get("mentions", []) or [],
         )
+
+    async def download_message_file(
+        self,
+        *,
+        message_id: str,
+        file_key: str,
+    ) -> bytes:
+        """下载飞书消息里的文件资源。"""
+
+        tenant_access_token = await self.get_tenant_access_token()
+        response = await self._client.get(
+            f"/open-apis/im/v1/messages/{message_id}/resources/{file_key}",
+            headers={"Authorization": f"Bearer {tenant_access_token}"},
+            params={"type": "file"},
+        )
+        if response.is_error:
+            logger.error(
+                "飞书消息文件下载失败: message_id=%s file_key=%s status=%s body=%s",
+                message_id,
+                file_key,
+                response.status_code,
+                response.text,
+            )
+        response.raise_for_status()
+        return response.content
 
     async def get_document_snapshot(
         self,
@@ -394,6 +446,52 @@ class FeishuService:
             end_time=end_time,
         )
 
+    async def create_user_calendar_event(
+        self,
+        *,
+        user_access_token: str,
+        calendar_id: str,
+        summary: str,
+        description: str,
+        start_time: int,
+        end_time: int,
+        timezone_name: str,
+        idempotency_key: str,
+    ) -> FeishuCalendarEvent:
+        """使用用户身份在指定日历里创建事件。"""
+
+        payload = await self._post_with_bearer(
+            f"/open-apis/calendar/v4/calendars/{calendar_id}/events",
+            access_token=user_access_token,
+            json_body={
+                "summary": summary,
+                "description": description,
+                "start_time": {
+                    "timestamp": str(start_time),
+                    "timezone": timezone_name,
+                },
+                "end_time": {
+                    "timestamp": str(end_time),
+                    "timezone": timezone_name,
+                },
+                "idempotency_key": idempotency_key,
+            },
+        )
+        data = payload.get("data", {})
+        event_item = _extract_created_calendar_event_item(data)
+        if event_item is None:
+            return _build_fallback_calendar_event(
+                calendar_id=calendar_id,
+                summary=summary,
+                description=description,
+                start_time=start_time,
+                end_time=end_time,
+                timezone_name=timezone_name,
+                event_id=idempotency_key,
+            )
+
+        return _parse_calendar_event(calendar_id, event_item)
+
     async def _list_calendar_events_with_token(
         self,
         *,
@@ -448,7 +546,9 @@ class FeishuService:
         obj_type = node.get("obj_type")
         obj_token = node.get("obj_token")
         if obj_type != "docx" or not obj_token:
-            raise RuntimeError("当前只支持新版本 docx 文档，暂不支持其他知识库节点类型。")
+            raise RuntimeError(
+                f"当前只支持新版本 docx 文档，暂不支持当前知识库节点类型：{obj_type or 'unknown'}。"
+            )
         return str(obj_token)
 
     async def _get(
@@ -476,6 +576,31 @@ class FeishuService:
             headers={"Authorization": f"Bearer {access_token}"},
             params=params,
         )
+        response.raise_for_status()
+        return _validate_openapi_response(response.json())
+
+    async def _post_with_bearer(
+        self,
+        path: str,
+        *,
+        access_token: str,
+        json_body: dict[str, Any],
+    ) -> dict[str, Any]:
+        """发送带 Bearer token 的 POST 请求。"""
+
+        response = await self._client.post(
+            path,
+            headers={"Authorization": f"Bearer {access_token}"},
+            json=json_body,
+        )
+        if response.is_error:
+            logger.error(
+                "飞书 POST 接口 HTTP 失败: path=%s status=%s request=%s body=%s",
+                path,
+                response.status_code,
+                json_body,
+                response.text,
+            )
         response.raise_for_status()
         return _validate_openapi_response(response.json())
 
@@ -521,6 +646,8 @@ def _extract_message_text_without_cleanup(message_type: str, content: str) -> st
     payload = json.loads(content)
     if message_type == "text":
         return str(payload.get("text", ""))
+    if message_type == "file":
+        return _extract_file_name_from_payload(payload)
     if message_type in {"post", "interactive"}:
         return _flatten_rich_payload(payload)
     return ""
@@ -543,6 +670,10 @@ def _flatten_lines(payload: Any) -> list[str]:
         return lines
 
     if isinstance(payload, dict):
+        file_name = _extract_file_name_from_payload(payload)
+        if file_name:
+            return [file_name]
+
         if "content" in payload and isinstance(payload["content"], list):
             lines = _flatten_lines(payload["content"])
             title = str(payload.get("title", "")).strip()
@@ -599,6 +730,78 @@ def contains_legacy_feishu_doc_url(text: str) -> bool:
     return bool(LEGACY_DOC_URL_PATTERN.search(text))
 
 
+def extract_message_file_resource(
+    message_type: str,
+    content: str,
+) -> FeishuMessageFileResource | None:
+    """从飞书消息体中提取文件资源。"""
+
+    if not content:
+        return None
+
+    try:
+        payload = json.loads(content)
+    except json.JSONDecodeError:
+        return None
+
+    if message_type == "file":
+        return _build_file_resource_from_payload(payload)
+    return _find_file_resource(payload)
+
+
+def _extract_file_name_from_payload(payload: Any) -> str:
+    """尽量从消息 payload 里提取文件名。"""
+
+    if not isinstance(payload, dict):
+        return ""
+
+    for key in ("file_name", "name", "title"):
+        value = str(payload.get(key) or "").strip()
+        if value and "." in value:
+            return value
+    return ""
+
+
+def _build_file_resource_from_payload(payload: Any) -> FeishuMessageFileResource | None:
+    """把单个 payload 转成文件资源对象。"""
+
+    if not isinstance(payload, dict):
+        return None
+
+    file_key = str(payload.get("file_key") or "").strip()
+    file_name = _extract_file_name_from_payload(payload)
+    if not file_key or not file_name:
+        return None
+
+    return FeishuMessageFileResource(
+        file_key=file_key,
+        file_name=file_name,
+    )
+
+
+def _find_file_resource(payload: Any) -> FeishuMessageFileResource | None:
+    """递归搜索嵌套消息体里的文件资源。"""
+
+    direct = _build_file_resource_from_payload(payload)
+    if direct is not None:
+        return direct
+
+    if isinstance(payload, dict):
+        for value in payload.values():
+            result = _find_file_resource(value)
+            if result is not None:
+                return result
+        return None
+
+    if isinstance(payload, list):
+        for item in payload:
+            result = _find_file_resource(item)
+            if result is not None:
+                return result
+
+    return None
+
+
 def _parse_calendar_list(items: list[dict[str, Any]]) -> list[FeishuCalendar]:
     """把飞书日历列表转换成内部结构。"""
 
@@ -635,6 +838,59 @@ def _parse_calendar_event(calendar_id: str, item: dict[str, Any]) -> FeishuCalen
         is_all_day=bool(item.get("is_all_day", False)),
         status=status,
         location=location,
+    )
+
+
+def _extract_created_calendar_event_item(data: dict[str, Any]) -> dict[str, Any] | None:
+    """从创建事件接口返回里尽量提取事件对象。"""
+
+    for key in ("event", "calendar_event", "calendarEvent"):
+        value = data.get(key)
+        if isinstance(value, dict):
+            return value
+
+    items = data.get("items")
+    if isinstance(items, list) and items and isinstance(items[0], dict):
+        return items[0]
+
+    if isinstance(data, dict) and any(
+        key in data for key in ("event_id", "summary", "start_time", "end_time")
+    ):
+        return data
+
+    return None
+
+
+def _build_fallback_calendar_event(
+    *,
+    calendar_id: str,
+    summary: str,
+    description: str,
+    start_time: int,
+    end_time: int,
+    timezone_name: str,
+    event_id: str,
+) -> FeishuCalendarEvent:
+    """当飞书返回体缺少事件详情时，用请求参数回填一个事件对象。"""
+
+    return FeishuCalendarEvent(
+        calendar_id=calendar_id,
+        event_id=event_id,
+        summary=summary,
+        description=description,
+        start_time=FeishuEventTime(
+            timestamp=start_time,
+            date=None,
+            timezone_name=timezone_name,
+        ),
+        end_time=FeishuEventTime(
+            timestamp=end_time,
+            date=None,
+            timezone_name=timezone_name,
+        ),
+        is_all_day=False,
+        status="confirmed",
+        location="",
     )
 
 

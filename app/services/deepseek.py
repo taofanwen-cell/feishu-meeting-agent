@@ -1,10 +1,13 @@
+import json
+from typing import Any
+
 import httpx
 
 from app.core.settings import Settings
 
 
 class DeepSeekService:
-    """负责调用 DeepSeek 对话补全接口。"""
+    """负责调用 DeepSeek 聊天补全接口。"""
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -22,56 +25,8 @@ class DeepSeekService:
 
         await self._client.aclose()
 
-    async def generate_reply(self, user_text: str) -> str:
-        """把用户文本发给 DeepSeek，并返回文本结果。"""
-
-        return await self._chat(
-            [
-                {
-                    "role": "system",
-                    "content": self._settings.deepseek_system_prompt,
-                },
-                {
-                    "role": "user",
-                    "content": user_text,
-                },
-            ]
-        )
-
-    async def generate_document_summary(
-        self,
-        *,
-        document_title: str,
-        document_content: str,
-        user_request: str,
-    ) -> str:
-        """总结飞书文档正文。"""
-
-        request_text = user_request.strip() or "请总结这个文档。"
-        prompt = "\n\n".join(
-            [
-                f"用户要求：{request_text}",
-                f"文档标题：{document_title}",
-                "文档正文：",
-                document_content,
-            ]
-        )
-
-        return await self._chat(
-            [
-                {
-                    "role": "system",
-                    "content": self._settings.deepseek_document_summary_prompt,
-                },
-                {
-                    "role": "user",
-                    "content": prompt,
-                },
-            ]
-        )
-
-    async def _chat(self, messages: list[dict[str, str]]) -> str:
-        """发送聊天补全请求并返回文本。"""
+    async def chat(self, messages: list[dict[str, str]]) -> str:
+        """发送任意消息列表给 DeepSeek。"""
 
         payload = {
             "model": self._settings.deepseek_model,
@@ -93,3 +48,77 @@ class DeepSeekService:
             raise RuntimeError("DeepSeek 返回内容为空。")
 
         return content
+
+    async def chat_json(self, messages: list[dict[str, str]]) -> dict[str, Any]:
+        """让 DeepSeek 返回 JSON，并解析成对象。"""
+
+        text = await self.chat(messages)
+        return self._extract_json_object(text)
+
+    async def generate_reply(
+        self,
+        *,
+        user_text: str,
+        history: list[dict[str, Any]] | None = None,
+        system_prompt: str | None = None,
+        context_blocks: list[str] | None = None,
+    ) -> str:
+        """生成普通聊天回复。"""
+
+        messages = [
+            {
+                "role": "system",
+                "content": system_prompt or self._settings.deepseek_system_prompt,
+            }
+        ]
+
+        if context_blocks:
+            messages.append(
+                {
+                    "role": "system",
+                    "content": "额外上下文如下，请只在有帮助时使用：\n\n" + "\n\n".join(context_blocks),
+                }
+            )
+
+        messages.extend(self._history_to_messages(history or []))
+        messages.append({"role": "user", "content": user_text})
+        return await self.chat(messages)
+
+    async def generate_json(self, messages: list[dict[str, str]]) -> dict[str, Any]:
+        """通用 JSON 生成入口。"""
+
+        return await self.chat_json(messages)
+
+    def _history_to_messages(self, history: list[dict[str, Any]]) -> list[dict[str, str]]:
+        """把 Redis 里的历史记录转成聊天消息。"""
+
+        messages: list[dict[str, str]] = []
+        for item in history:
+            role = str(item.get("role") or "").strip()
+            content = str(item.get("content") or "").strip()
+            if role not in {"user", "assistant"} or not content:
+                continue
+            messages.append({"role": role, "content": content})
+        return messages
+
+    def _extract_json_object(self, text: str) -> dict[str, Any]:
+        """从模型输出中截取第一个 JSON 对象。"""
+
+        cleaned = text.strip()
+        if cleaned.startswith("```"):
+            lines = cleaned.splitlines()
+            if lines and lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].startswith("```"):
+                lines = lines[:-1]
+            cleaned = "\n".join(lines).strip()
+
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start < 0 or end < 0 or end < start:
+            raise RuntimeError(f"DeepSeek 没有返回可解析的 JSON：{text}")
+
+        payload = json.loads(cleaned[start : end + 1])
+        if not isinstance(payload, dict):
+            raise RuntimeError("DeepSeek 返回的 JSON 不是对象。")
+        return payload

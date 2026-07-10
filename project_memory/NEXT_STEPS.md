@@ -2,41 +2,48 @@
 
 ## Current Priorities
 
-### P0: make the current single-service path stable
+### P0: package the current version for interview use
 
-1. End-to-end verify the document summary path with a real Feishu `docx` link and a document-card-style message.
-2. End-to-end verify the new OAuth path with a real Feishu user authorization:
-   - click the auth link from the group
-   - finish the browser callback
-   - confirm `runtime_data/user_tokens.json` is created
-3. End-to-end verify the personal calendar path with a real user calendar that actually contains events.
-4. Verify the new follow-up behavior in a real Feishu chat:
-   - `我什么时候有会议`
-   - `明天呢`
-   - `我明天有会议吗`
-5. Confirm the app has the extra message query scopes needed for `message_id` retry extraction.
-6. Add basic logging around event reception, DeepSeek calls, and Feishu replies.
-7. Add startup self-checks so missing `.env` values or Feishu config mismatches fail early.
-8. Move from local machine plus ngrok toward a more stable fixed environment.
+1. Push the latest verified code to GitHub.
+2. Keep 3 to 5 key screenshots that prove:
+   - plain chat reply
+   - document summary
+   - uploaded file summary
+   - personal calendar query
+   - document todo -> calendar write
+3. Prepare a short interview narrative covering:
+   - why the project was split into multiple agents
+   - how Redis stores context and prior results
+   - why calendar read/write uses `user_access_token`
+   - how OAuth scope changes require re-authorization
 
-### P1: make bot replies more controllable
+### P1: stabilize behavior and polish product decisions
 
-1. Move system prompt and reply style into clearer configuration.
-2. Return clearer error messages for document permission failures versus DeepSeek failures.
-3. If follow-up memory grows beyond simple date handoff, decide whether to keep in-memory state or introduce Redis.
-4. Upgrade local file token storage to a database-backed token store if this demo grows beyond one machine.
+1. Decide whether the default write policy should remain:
+   - next day
+   - `09:00` start
+   - 30-minute sequential slots
+2. Add stronger duplicate-control if repeated user retries become a real problem.
+3. Improve write-path tracing/logging around:
+   - source todos
+   - target calendar
+   - created event list
+   - Feishu API failures
+4. Decide whether user OAuth token storage should move from local file to Redis or a database.
 
-### P2: move toward the multi-agent goal
+### P2: extend from demo assistant toward richer scheduling
 
-1. Define clear boundaries for `Orchestrator`, `NoteTaker`, and `TaskExtractor`.
-2. Split interfaces and internal modules before introducing Redis or heavier orchestration.
-3. Define structured inputs and outputs for note-taking and task extraction before choosing a shared state layer.
+1. Upgrade calendar write from default slotting to richer time extraction and confirmation flow.
+2. Add a new `NoteTaker` or `TaskExtractor` agent instead of overloading the current 3-agent split.
+3. Decide whether to keep serial orchestration or move to DAG-style execution for larger workflows.
+4. If needed, add a second document path for knowledge-base file nodes shared as `wiki` links.
 
 ## Explicitly Not Doing Yet
 
-1. No fallback for old flows.
-2. No complex infrastructure just to look complete.
-3. No mixing of webhook mode and SDK long connection mode on the same main path.
+1. No fallback back to the old single-file routing implementation.
+2. No SDK long connection mode mixed into the main webhook path.
+3. No deployment to a fixed public server yet.
+4. No multi-instance-safe token storage yet.
 
 ## Before Ending Any Future Task
 
